@@ -1,0 +1,790 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Neural Sound Synthesis · Part 6 — Differentiable DSP (DDSP)</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"
+  onload="renderMathInElement(document.body, {delimiters:[{left:'$$',right:'$$',display:true},{left:'$',right:'$',display:false}],throwOnError:false});"></script>
+<style>
+:root {
+  --bg: #0a0b0f;
+  --bg2: #12141c;
+  --bg3: #1a1d2a;
+  --fg: #d4d6e0;
+  --fg-dim: #8a8d9a;
+  --accent: #5ce89a;
+  --accent2: #8b7bf0;
+  --accent3: #5ce89a;
+  --accent4: #e85a7a;
+  --accent5: #e8a44a;
+  --border: #2a2d3a;
+  --glow: rgba(74,199,232,0.15);
+}
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth;font-size:16px}
+body{background:var(--bg);color:var(--fg);font-family:'Palatino Linotype','Book Antiqua',Palatino,'Georgia',serif;line-height:1.75;overflow-x:hidden}
+::selection{background:var(--accent);color:var(--bg)}
+a{color:var(--accent);text-decoration:none;border-bottom:1px solid transparent;transition:border-color .2s}
+a:hover{border-bottom-color:var(--accent)}
+
+header{min-height:100vh;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:2rem;position:relative;overflow:hidden}
+header canvas{position:absolute;top:0;left:0;width:100%;height:100%;z-index:0;opacity:.5}
+header .content{position:relative;z-index:1;max-width:880px}
+header .eyebrow{font-family:'Lucida Console',Monaco,monospace;font-size:.8rem;letter-spacing:.3em;text-transform:uppercase;color:var(--accent2);margin-bottom:1.4em}
+header h1{font-size:clamp(2rem,5vw,3.4rem);font-weight:300;letter-spacing:.04em;color:var(--accent);text-shadow:0 0 60px rgba(74,199,232,.3);margin-bottom:.3em}
+header h1 em{font-style:italic;color:var(--fg);font-weight:400}
+header .subtitle{font-size:1.12rem;color:var(--fg-dim);max-width:680px;margin:0 auto 2em}
+header .people{display:flex;gap:.6rem;justify-content:center;flex-wrap:wrap;margin-bottom:2em}
+header .people span{font-size:.85rem;color:var(--fg);padding:.35em .9em;border:1px solid var(--border);border-radius:2px;background:rgba(26,29,42,.7)}
+header .cta{display:flex;gap:.8rem;justify-content:center;flex-wrap:wrap}
+
+nav#toc{position:sticky;top:0;z-index:100;background:rgba(10,11,15,.92);backdrop-filter:blur(12px);border-bottom:1px solid var(--border);padding:.6rem 1rem;overflow-x:auto;white-space:nowrap;text-align:center}
+nav#toc a{display:inline-block;font-size:.78rem;color:var(--fg-dim);padding:.3em .7em;margin:0 .1em;letter-spacing:.04em;text-transform:uppercase;font-family:'Lucida Console',Monaco,monospace;transition:color .2s;border-bottom:none}
+nav#toc a:hover,nav#toc a.active{color:var(--accent)}
+
+section{max-width:920px;margin:0 auto;padding:4rem 1.5rem;border-bottom:1px solid var(--border)}
+section:last-of-type{border-bottom:none}
+h2{font-size:clamp(1.5rem,3vw,2.2rem);font-weight:300;color:var(--accent);margin-bottom:.3em;letter-spacing:.03em}
+h2 .num{font-family:'Lucida Console',Monaco,monospace;font-size:.7em;color:var(--fg-dim);margin-right:.5em}
+h3{font-size:1.2rem;color:var(--accent2);margin:2em 0 .5em;font-weight:400}
+h4{font-size:1rem;color:var(--accent3);margin:1.5em 0 .3em;font-weight:400}
+p{margin-bottom:1.2em}
+ul,ol{padding-left:1.4em;margin-bottom:1.2em}
+li{margin-bottom:.5em}
+.lead{font-size:1.08rem;color:var(--fg);margin-bottom:1.5em}
+
+.viz{margin:2em 0;background:var(--bg2);border:1px solid var(--border);border-radius:4px;overflow:hidden}
+.viz canvas{display:block;width:100%;cursor:crosshair}
+.viz-caption{font-size:.8rem;color:var(--fg-dim);padding:.6em 1em;border-top:1px solid var(--border);font-family:'Lucida Console',Monaco,monospace}
+
+.controls{display:flex;flex-wrap:wrap;gap:.8rem;padding:.8em 1em;background:var(--bg3);border-top:1px solid var(--border);align-items:center}
+.controls label{font-size:.78rem;color:var(--fg-dim);font-family:'Lucida Console',Monaco,monospace;display:flex;align-items:center;gap:.4em}
+.controls input[type="range"]{width:120px;accent-color:var(--accent)}
+.controls select{background:var(--bg);color:var(--fg);border:1px solid var(--border);padding:.3em .5em;font-size:.78rem;border-radius:2px;font-family:inherit}
+.controls button,.btn{background:var(--accent);color:var(--bg);border:none;padding:.45em 1em;font-size:.78rem;font-family:'Lucida Console',Monaco,monospace;cursor:pointer;border-radius:2px;letter-spacing:.03em;transition:background .2s}
+.controls button:hover,.btn:hover{background:#6fd4ef}
+.btn-outline{background:transparent;border:1px solid var(--accent);color:var(--accent)}
+.btn-outline:hover{background:var(--accent);color:var(--bg)}
+.controls .val{color:var(--accent);font-family:'Lucida Console',monospace;font-size:.78rem;min-width:2.5em;display:inline-block}
+.tabrow{display:flex;gap:.3em;flex-wrap:wrap}
+.tabrow button{background:var(--bg);border:1px solid var(--border);color:var(--fg-dim)}
+.tabrow button.on{background:var(--accent);color:var(--bg);border-color:var(--accent)}
+
+.math{display:block;text-align:center;padding:1.4em 1.2em;margin:1.5em 0;background:var(--bg2);border-left:3px solid var(--accent);font-size:1.1rem;color:var(--fg);overflow-x:auto;border-radius:0 4px 4px 0}
+.math .katex{font-size:1.2em}
+.math-inline .katex{font-size:1.0em}
+
+.timeline{position:relative;padding:1em 0 1em 2em;margin:2em 0}
+.timeline::before{content:'';position:absolute;left:.6em;top:0;bottom:0;width:2px;background:var(--border)}
+.timeline-item{position:relative;margin-bottom:1.8em;padding-left:1.5em}
+.timeline-item::before{content:'';position:absolute;left:-1.95em;top:.4em;width:10px;height:10px;border-radius:50%;background:var(--accent);border:2px solid var(--bg)}
+.timeline-year{font-family:'Lucida Console',Monaco,monospace;color:var(--accent);font-size:.85rem;margin-bottom:.2em}
+.timeline-text{font-size:.95rem;color:var(--fg-dim)}
+.timeline-text strong{color:var(--fg)}
+
+blockquote{border-left:3px solid var(--accent5);padding:.8em 1.2em;margin:1.5em 0;color:var(--fg-dim);font-style:italic;background:rgba(232,164,74,.05)}
+blockquote cite{display:block;font-size:.85rem;color:var(--accent5);margin-top:.5em;font-style:normal}
+
+.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:1.5em;margin:1.5em 0}
+@media(max-width:700px){.grid-2{grid-template-columns:1fr}}
+
+.references{margin-top:2em;padding:1.5em;background:var(--bg2);border:1px solid var(--border);border-radius:4px}
+.references h3{margin-top:0}
+.references ol{padding-left:1.5em}
+.references li{font-size:.85rem;color:var(--fg-dim);margin-bottom:.5em;line-height:1.5}
+.references li em{color:var(--fg)}
+
+footer{text-align:center;padding:3em 1.5em;color:var(--fg-dim);font-size:.85rem;border-top:1px solid var(--border)}
+footer a{color:var(--accent2)}
+
+::-webkit-scrollbar{width:6px;height:6px}
+::-webkit-scrollbar-track{background:var(--bg)}
+::-webkit-scrollbar-thumb{background:var(--border);border-radius:3px}
+::-webkit-scrollbar-thumb:hover{background:var(--fg-dim)}
+
+.expandable{margin:1.5em 0;border:1px solid var(--border);border-radius:4px;overflow:hidden}
+.expandable summary{padding:.8em 1.2em;background:var(--bg3);cursor:pointer;font-size:.9rem;color:var(--accent2);font-family:'Lucida Console',Monaco,monospace;letter-spacing:.03em;list-style:none;display:flex;align-items:center;gap:.5em}
+.expandable summary::before{content:'>';font-size:.7em;transition:transform .2s}
+details[open] summary::before{transform:rotate(90deg)}
+.expandable summary:hover{color:var(--fg)}
+.expandable .inner{padding:1.2em 1.4em;background:rgba(139,123,240,.04)}
+.expandable .inner p:last-child{margin-bottom:0}
+
+.note{font-size:.9rem;color:var(--fg-dim);margin:1em 0;padding:.6em 1em;border-left:2px solid var(--accent3);background:rgba(92,232,154,.05)}
+.warn{font-size:.9rem;color:var(--fg-dim);margin:1em 0;padding:.6em 1em;border-left:2px solid var(--accent4);background:rgba(232,90,122,.05)}
+.note strong,.warn strong{color:var(--fg)}
+
+table{width:100%;border-collapse:collapse;margin:1.5em 0;font-size:.9rem}
+th,td{padding:.5em .8em;border:1px solid var(--border);text-align:left;vertical-align:top}
+th{background:var(--bg3);color:var(--accent2);font-weight:400;font-family:'Lucida Console',Monaco,monospace;font-size:.76rem;letter-spacing:.03em}
+td{color:var(--fg-dim)}
+td code,p code,li code{font-family:'Lucida Console',Monaco,monospace;font-size:.85em;color:var(--accent3);background:rgba(92,232,154,.07);padding:.05em .3em;border-radius:2px}
+
+.xref{display:flex;flex-wrap:wrap;gap:.6em;margin:1.5em 0}
+.xref a{font-size:.8rem;padding:.5em 1em;border:1px solid var(--border);background:var(--bg3);font-family:'Lucida Console',Monaco,monospace;color:var(--fg-dim);border-bottom:none;border-radius:3px;transition:all .2s}
+.xref a:hover{color:var(--accent);border-color:var(--accent)}
+.xref a .k{display:block;font-size:.62rem;letter-spacing:.12em;color:var(--accent);margin-bottom:.2em}
+
+.pill{display:inline-block;font-family:'Lucida Console',monospace;font-size:.68rem;letter-spacing:.08em;text-transform:uppercase;padding:.15em .55em;border-radius:2px;border:1px solid var(--border);color:var(--fg-dim);margin-left:.4em;vertical-align:middle}
+</style>
+</head>
+<body>
+
+<header>
+  <canvas id="heroCanvas"></canvas>
+  <div class="content">
+    <div class="eyebrow">Neural Sound Synthesis &middot; Part 6 of 12</div>
+    <h1>Differentiable <em>DSP</em></h1>
+    <p class="subtitle">
+      What if the synthesiser itself were part of the network? DDSP drops a classical
+      additive oscillator bank and a filtered-noise generator straight into the autograd
+      graph, so gradients flow through <em>synthesis</em>. The result is tiny models,
+      knobs you can actually read, and startling data efficiency — the neural heir to the
+      source-filter and sinusoidal-plus-noise models. Three live demos throughout.
+    </p>
+    <div class="people">
+      <span>Engel et&nbsp;al. &middot; ICLR 2020</span>
+      <span>Harmonic + Noise &middot; Reverb</span>
+      <span>Multi-scale spectral loss</span>
+      <span>CREPE &middot; A-weighted loudness</span>
+    </div>
+    <div class="cta">
+      <a href="#idea" class="btn">Begin &#8595;</a>
+      <a href="https://brendanjameslynskey.github.io/Neural_Sound_Synthesis/" class="btn btn-outline" target="_blank" rel="noopener">Series hub</a>
+    </div>
+  </div>
+</header>
+
+<nav id="toc">
+  <a href="#idea">1 &middot; The Idea</a>
+  <a href="#decoder">2 &middot; The Decoder</a>
+  <a href="#loss">3 &middot; Spectral Loss</a>
+  <a href="#controls">4 &middot; Controls</a>
+  <a href="#timbre">5 &middot; Timbre Transfer</a>
+  <a href="#lineage">6 &middot; Lineage</a>
+  <a href="#timeline">7 &middot; Timeline</a>
+  <a href="#next">Next</a>
+</nav>
+
+<!-- ============================================================ -->
+<section id="idea">
+  <h2><span class="num">1</span>The idea — put the synthesiser inside the network</h2>
+  <p class="lead">
+    Every model in this series so far spends most of its capacity re-learning something
+    physics already knows: that a pitched sound is a sum of harmonics, that breath is
+    filtered noise, that a room smears the result with a decaying tail. <strong>Differentiable
+    Digital Signal Processing</strong> (DDSP) takes the opposite bet — it hands those facts
+    to the network as fixed, <em>differentiable</em> DSP modules, and asks the network only
+    to <em>drive</em> them.
+  </p>
+  <p>
+    A DDSP model is an encoder&ndash;decoder. The decoder is not a stack of transposed
+    convolutions painting a spectrogram; it is a literal <em>synthesiser</em> — an additive
+    harmonic oscillator bank plus a time-varying filtered-noise generator (and, optionally, a
+    convolutional reverb). Because every one of those operations is written in terms of
+    differentiable primitives (sums, sines, multiplies, FFTs), the whole synthesiser sits
+    inside the autograd graph, and the training loss can back-propagate <em>through the act
+    of making sound</em> into the small network that predicts the controls.
+  </p>
+  <div class="math">
+    $$\underbrace{(f_0,\;\ell)}_{\text{control signals}}\;\xrightarrow{\text{tiny decoder}}\;\underbrace{\{A_k(t)\},\,\{H(t)\}}_{\text{synth params}}\;\xrightarrow{\text{differentiable DSP}}\;\hat{x}(t)\;\xrightarrow{\ \mathcal{L}_{\text{spec}}\ }\;x(t)$$
+  </div>
+  <p>
+    That single architectural choice buys three things at once. The <strong>inductive bias</strong>
+    is enormous, so the model is small (hundreds of thousands of parameters, not hundreds of
+    millions) and learns from minutes of audio, not thousands of hours. The controls are
+    <strong>interpretable and disentangled</strong>: pitch is a number, loudness is a number,
+    timbre is a spectral shape you can read off and edit. And because the oscillators are
+    exact, there is no vocoder to hallucinate phase — the output is as clean as the harmonic
+    model allows.
+  </p>
+  <blockquote>
+    DDSP is best understood not as a new generative family but as a <em>differentiable
+    re-implementation of fifty years of synthesis</em>. The novelty is not the oscillator;
+    it is that you can now train it with a gradient.
+    <cite>after Engel, Hantrakul, Roberts &amp; Gu, ICLR 2020</cite>
+  </blockquote>
+  <div class="note">
+    <strong>Where this sits in the series.</strong> Part 5 built voices from formant and
+    glottal models; Part 7 will reach the same timbres with a GAN. DDSP is the middle path:
+    keep the physics, learn the control. It is the clearest bridge from the classical DSP of
+    the <a href="https://github.com/BrendanJamesLynskey/DSP_and_Music" target="_blank" rel="noopener">DSP &amp; Music</a>
+    collection into the neural era.
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section id="decoder">
+  <h2><span class="num">2</span>The decoder — a harmonic oscillator bank plus filtered noise</h2>
+  <p class="lead">
+    The heart of DDSP is the <strong>harmonic-plus-noise</strong> synthesiser. A deterministic,
+    pitched part is a bank of sinusoids locked to integer multiples of a fundamental $f_0$; a
+    stochastic, un-pitched part is white noise pushed through a time-varying filter. Sum them
+    and you can build almost any sustained instrument or voiced sound. The demo below <em>is</em>
+    that decoder — every knob is a control the network would otherwise predict.
+  </p>
+
+  <h3>The harmonic oscillator bank</h3>
+  <p>
+    The pitched part is a direct additive synthesiser. Each harmonic $k$ has a slowly varying
+    amplitude $A_k(t)\ge 0$ and an instantaneous phase obtained by integrating its frequency —
+    $k$ times the fundamental — so that all harmonics stay phase-locked to $f_0$ even as it
+    glides:
+  </p>
+  <div class="math">
+    $$x_{\text{harm}}(t)=\sum_{k=1}^{K} A_k(t)\,\sin\!\big(\phi_k(t)\big),\qquad \phi_k(t)=2\pi\!\int_0^t k\,f_0(\tau)\,\mathrm{d}\tau$$
+  </div>
+  <p>
+    Two constraints make it trainable and clean. Amplitudes must be non-negative, so the
+    network's raw outputs $h_k$ pass through a <strong>modified sigmoid</strong> that is
+    smooth, bounded below by zero, and saturates gently:
+  </p>
+  <div class="math">
+    $$A_k = 2\,\sigma(h_k)^{\log 10} + 10^{-7},\qquad \sigma(h)=\tfrac{1}{1+e^{-h}}$$
+  </div>
+  <p>
+    And any harmonic whose frequency $k f_0$ crosses the Nyquist limit is forced to zero —
+    a one-line, differentiable <strong>anti-aliasing</strong> mask that a raw waveform model
+    has to learn the hard way.
+  </p>
+
+  <h3>The filtered-noise (subtractive) branch</h3>
+  <p>
+    Bowed hiss, breath, the chiff of a flute, fricatives — none of that is harmonic. DDSP adds
+    a subtractive branch: white noise $u(t)$ shaped, frame by frame, by a linear filter whose
+    magnitude response $H_\ell$ the network predicts directly. In practice this is a
+    <strong>frequency-sampling FIR</strong>: take the predicted magnitudes, treat them as the
+    DFT magnitude of an impulse response, window it, and convolve — all differentiable.
+  </p>
+  <div class="math">
+    $$x_{\text{noise}}(t)=\big(h * u\big)(t),\qquad h=\text{window}\big(\text{IDFT}\{H_\ell\}\big),\qquad \hat{x}=x_{\text{harm}}+x_{\text{noise}}$$
+  </div>
+
+  <div class="viz">
+    <canvas id="hnViz" height="300" aria-label="Harmonic-plus-noise DDSP synthesiser: live waveform and spectrum"></canvas>
+    <div class="controls">
+      <label>f0 <input type="range" id="hnF0" min="60" max="440" step="1" value="146"><span class="val" id="hnF0V">146</span></label>
+      <label>harm&#8596;noise <input type="range" id="hnMix" min="0" max="100" step="1" value="18"><span class="val" id="hnMixV">18</span></label>
+      <label>brightness <input type="range" id="hnBri" min="0" max="100" step="1" value="45"><span class="val" id="hnBriV">45</span></label>
+      <label>noise amt <input type="range" id="hnNoi" min="0" max="100" step="1" value="22"><span class="val" id="hnNoiV">22</span></label>
+      <button id="hnPlay">&#9654; Play</button>
+    </div>
+    <div class="viz-caption" id="hnCap">Left: output waveform. Right: the decoder's spectrum — harmonic lines (comb) plus the filtered-noise floor. Drive every knob; this is the DDSP decoder output.</div>
+  </div>
+  <p class="note">
+    <strong>Try this:</strong> push <em>brightness</em> up and hear the timbre open as energy
+    climbs into the upper harmonics; then raise <em>noise amt</em> to blow breath across the
+    tone without changing its pitch. Slide <em>harm&#8596;noise</em> fully right and the
+    pitched comb dissolves into pure shaped noise — the same synthesiser now voicing a
+    fricative.
+  </p>
+
+  <details class="expandable"><summary>derivation · why phase-accumulation, not a fixed sinusoid table</summary>
+    <div class="inner">
+      <p>If $f_0$ were constant you could write $\sin(2\pi k f_0 t)$ directly. But pitch glides,
+      and evaluating $\sin(2\pi k f_0(t)\,t)$ with a <em>time-varying</em> $f_0(t)$ is wrong: it
+      makes the argument's derivative $2\pi k(f_0 + t\dot f_0)$, injecting a spurious
+      $t\dot f_0$ chirp. The instantaneous frequency of a phase $\phi(t)$ is
+      $\tfrac{1}{2\pi}\dot\phi$, so to get frequency $k f_0(t)$ you must <em>integrate</em>:</p>
+      <div class="math">$$\phi_k(t)=2\pi\!\int_0^t k f_0(\tau)\,\mathrm{d}\tau \;\Rightarrow\; \tfrac{1}{2\pi}\dot\phi_k = k f_0(t).$$</div>
+      <p>In discrete time this is a running cumulative sum, $\phi_k[n]=\phi_k[n-1]+2\pi k f_0[n]/f_s$,
+      which is differentiable with respect to every $f_0[n]$. All $K$ harmonics share the same
+      integrated fundamental phase scaled by $k$, guaranteeing they never drift out of lock —
+      exactly the property that makes the sum read as one pitched source rather than $K$
+      independent tones.</p>
+    </div>
+  </details>
+</section>
+
+<!-- ============================================================ -->
+<section id="loss">
+  <h2><span class="num">3</span>The training objective — multi-scale spectral loss</h2>
+  <p class="lead">
+    Here is the subtlety that makes DDSP work at all. You cannot train an oscillator bank by
+    comparing its waveform to the target sample-by-sample: two sinusoids of identical
+    frequency and amplitude but different <em>phase</em> are perceptually identical yet have a
+    huge $L_2$ waveform error. The fix is to compare in the <strong>magnitude spectral
+    domain</strong>, which throws phase away — and to do it at several time&ndash;frequency
+    resolutions at once.
+  </p>
+  <div class="math">
+    $$\mathcal{L}=\sum_{i\in\{256,\,1024,\,4096\}}\Big(\big\lVert\,|S_i|-|\hat S_i|\,\big\rVert_1 + \alpha\,\big\lVert\,\log|S_i|-\log|\hat S_i|\,\big\rVert_1\Big)$$
+  </div>
+  <p>
+    Each $S_i$ is the STFT taken with FFT size $i$. A small window has sharp time resolution
+    but coarse frequency resolution; a large window is the reverse. Summing $L_1$ magnitude
+    distances across sizes means the loss cannot be fooled by getting one resolution right —
+    a transient must line up in the short window <em>and</em> a steady pitch must line up in
+    the long one. The optional log term adds sensitivity to quiet detail.
+  </p>
+
+  <div class="viz">
+    <canvas id="slViz" height="330" aria-label="Multi-scale spectral loss between a target and a reconstruction at three FFT sizes"></canvas>
+    <div class="controls">
+      <label>detune <input type="range" id="slDet" min="-50" max="50" step="1" value="0"><span class="val" id="slDetV">0</span></label>
+      <label>phase <input type="range" id="slPh" min="0" max="360" step="1" value="0"><span class="val" id="slPhV">0</span></label>
+      <button id="slReset" class="btn-outline">reset</button>
+    </div>
+    <div class="viz-caption" id="slCap">Three FFT sizes; target (grey) vs reconstruction (green). Move <b>detune</b> and watch the summed L1 loss climb. Move <b>phase</b>: the waveforms below diverge, yet the loss barely moves — the objective is phase-invariant.</div>
+  </div>
+  <div class="grid-2">
+    <div class="note"><strong>Detune raises loss.</strong> A pitch error shifts every harmonic to a new set of bins; the magnitude spectra stop overlapping and the $L_1$ distance grows in every window. This is the gradient the encoder follows to lock $f_0$.</div>
+    <div class="warn"><strong>Phase does not.</strong> Slide phase across its full range and the two waveforms drift completely out of alignment while the loss stays flat. Train on waveforms and you would be chasing that phantom error forever — the reason DDSP trains on spectra, not samples.</div>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section id="controls">
+  <h2><span class="num">4</span>The controls — loudness, pitch, and the encoder</h2>
+  <p class="lead">
+    If the decoder is a synthesiser, the <em>controls</em> are the performance. DDSP's
+    original autoencoder drives the synth from just two interpretable signals plus a learned
+    residual: a fundamental frequency $f_0$, a loudness $\ell$, and (optionally) a small
+    latent $z$ for timbre that the pitch and loudness do not explain.
+  </p>
+  <div class="grid-2">
+    <div>
+      <h4>Pitch — CREPE $f_0$</h4>
+      <p>The fundamental is extracted by <strong>CREPE</strong>, a convolutional pitch tracker
+      that reads the raw waveform and outputs a per-frame $f_0$ with a confidence. It is
+      pretrained and, crucially, <em>differentiable</em>, so in the full model gradients can
+      flow back through pitch estimation too. Feed the decoder a different $f_0$ curve and the
+      same timbre sings a new melody.</p>
+    </div>
+    <div>
+      <h4>Loudness — A-weighted</h4>
+      <p>Loudness is a single number per frame: the log-energy of the signal after an
+      <strong>A-weighting</strong> filter that mimics the ear's frequency sensitivity. It sets
+      the overall gain the decoder distributes across harmonics and noise, so a crescendo
+      brightens exactly as a real instrument does.</p>
+    </div>
+  </div>
+  <div class="math">
+    $$\ell(t)=\log\!\Big(\textstyle\sum_{f} \big|A(f)\,X(f,t)\big|^2\Big),\qquad \hat{x}=\text{Decoder}\big(f_0(t),\,\ell(t),\,z(t)\big)$$
+  </div>
+  <p>
+    The encoder is a small recurrent or convolutional network. Feed it audio; it emits, per
+    frame, the harmonic amplitudes $\{A_k\}$, the noise magnitudes $\{H_\ell\}$, and (with the
+    latent variant) a compact $z$. Because those are the <em>only</em> outputs, and they feed a
+    fixed synthesiser, the network has nowhere to hide fidelity — it must genuinely explain the
+    sound in synthesiser terms. That is the discipline behind DDSP's data efficiency.
+  </p>
+  <div class="note">
+    <strong>The reverb, too.</strong> Room acoustics are a linear convolution, so DDSP appends
+    a <em>differentiable convolutional reverb</em> — a single learned impulse response applied
+    after the synth. The model learns the room's tail by gradient descent alongside everything
+    else, keeping the dry synthesiser interpretable while matching real recordings.
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section id="timbre">
+  <h2><span class="num">5</span>Timbre transfer — re-decode the same performance</h2>
+  <p class="lead">
+    Because pitch and loudness are cleanly separated from timbre, DDSP does something that
+    used to require a full re-recording: it plays one <em>performance</em> — the $f_0$ and
+    loudness envelopes from a singer or a saxophone — through a <em>different</em> learned
+    spectral shape. The melody is preserved; the instrument changes. And because the timbre
+    is just a harmonic distribution plus a noise ratio, you can <strong>interpolate</strong>
+    smoothly between two instruments.
+  </p>
+
+  <div class="viz">
+    <canvas id="tmViz" height="300" aria-label="Timbre morph between a violin-like and a flute-like harmonic distribution"></canvas>
+    <div class="controls">
+      <label>violin <input type="range" id="tmMorph" min="0" max="100" step="1" value="0"> flute</label>
+      <span class="val" id="tmMorphV">violin</span>
+      <label>f0 <input type="range" id="tmF0" min="130" max="520" step="1" value="262"><span class="val" id="tmF0V">262</span></label>
+      <button id="tmPlay">&#9654; Play morph</button>
+    </div>
+    <div class="viz-caption" id="tmCap">The bars are the harmonic distribution being re-decoded at your chosen pitch. Slide from violin (rich, many harmonics, faint bow-noise) to flute (strong fundamental, breathy) and hear the timbre morph while the note stays put.</div>
+  </div>
+  <p>
+    The two endpoints are not recordings — they are <em>learned spectral envelopes</em>, one
+    per instrument, exactly the $\{A_k\}$ a trained DDSP encoder would emit. The morph is a
+    straight linear interpolation of those envelopes and of the harmonic-to-noise ratio. That
+    a convex blend of two timbres is itself a plausible timbre is a direct consequence of
+    working in the interpretable synthesiser space rather than in raw samples or entangled
+    latents.
+  </p>
+  <blockquote>
+    This is the DDSP promise in one gesture: the model never memorised a violin waveform. It
+    learned <em>how a violin distributes a given pitch and loudness across a spectrum</em> —
+    and a learned function like that can be blended, extrapolated, and re-driven at will.
+  </blockquote>
+</section>
+
+<!-- ============================================================ -->
+<section id="lineage">
+  <h2><span class="num">6</span>Lineage — the neural heir to source-filter and SMS</h2>
+  <p class="lead">
+    None of DDSP's components are new; their <em>differentiability</em> is. The harmonic bank
+    is the additive synthesis of the 1970s; the harmonic-plus-noise split is Serra and Smith's
+    <strong>Spectral Modeling Synthesis</strong> (SMS, 1990); the excitation-times-filter
+    factoring is the <strong>source-filter model</strong> that underpins every vocoder and the
+    formant synthesis of Part&nbsp;5. DDSP re-expresses all of them in an autograd framework so
+    a network can learn their controls end-to-end.
+  </p>
+  <table>
+    <thead><tr><th>Classical model</th><th>Core assumption</th><th>DDSP counterpart</th></tr></thead>
+    <tbody>
+      <tr><td><strong style="color:var(--accent5)">Additive / Fourier</strong></td>
+        <td>Any periodic tone is a sum of harmonically related sinusoids.</td>
+        <td>The harmonic oscillator bank $\sum_k A_k\sin\phi_k$, now driven by a learned $\{A_k(t)\}$.</td></tr>
+      <tr><td><strong style="color:var(--accent2)">Source&ndash;filter</strong></td>
+        <td>Sound = an excitation passed through a resonant filter (glottis&nbsp;&times;&nbsp;vocal tract).</td>
+        <td>Excitation (harmonics + noise) shaped by a predicted, differentiable filter; a learned reverb as the room.</td></tr>
+      <tr><td><strong style="color:var(--accent)">SMS (Serra&nbsp;&amp;&nbsp;Smith)</strong></td>
+        <td>Signal = deterministic sinusoids <em>plus</em> a stochastic residual.</td>
+        <td>Exactly DDSP's harmonic-plus-filtered-noise decomposition — but the analysis is a trained encoder.</td></tr>
+    </tbody>
+  </table>
+  <p>
+    The difference that matters: SMS analysed a sound with hand-built peak-tracking and
+    residual estimation. DDSP <em>learns</em> the analysis by pushing a spectral loss back
+    through the very same synthesis equations. Fifty years of DSP become the network's
+    architecture rather than its competition — the throughline of the
+    <a href="https://github.com/BrendanJamesLynskey/DDSP_Differentiable_DSP" target="_blank" rel="noopener">DDSP&nbsp;·&nbsp;Differentiable&nbsp;DSP</a>
+    repository and the wider
+    <a href="https://github.com/BrendanJamesLynskey/DSP_and_Music" target="_blank" rel="noopener">DSP&nbsp;&amp;&nbsp;Music</a> collection.
+  </p>
+</section>
+
+<!-- ============================================================ -->
+<section id="timeline">
+  <h2><span class="num">7</span>DDSP in context</h2>
+  <p>
+    A short arc: from spectral analysis, through neural pitch and vocoders, to the moment the
+    synthesiser itself became differentiable — and what it seeded afterwards.
+  </p>
+  <div class="timeline">
+    <div class="timeline-item"><div class="timeline-year">1990</div><div class="timeline-text"><strong>Spectral Modeling Synthesis</strong> (Serra &amp; Smith) splits sound into deterministic sinusoids plus a stochastic residual — the harmonic-plus-noise idea DDSP would later make trainable. <span class="pill">Lineage</span></div></div>
+    <div class="timeline-item"><div class="timeline-year">2017</div><div class="timeline-text"><strong>NSynth</strong> releases a large labelled instrument-note dataset and a WaveNet-style autoencoder, sharpening the question of learning interpretable timbre. <span class="pill">Part 7</span></div></div>
+    <div class="timeline-item"><div class="timeline-year">2018</div><div class="timeline-text"><strong>CREPE</strong> gives a robust, differentiable convolutional pitch tracker — the $f_0$ front-end DDSP relies on. <span class="pill">Controls</span></div></div>
+    <div class="timeline-item"><div class="timeline-year">2020</div><div class="timeline-text"><strong>DDSP</strong> (Engel et&nbsp;al., ICLR) puts a differentiable additive + filtered-noise + reverb synth inside autograd, trained by multi-scale spectral loss — tiny models, timbre transfer, real interpretability. <span class="pill">This part</span></div></div>
+    <div class="timeline-item"><div class="timeline-year">2021&ndash;22</div><div class="timeline-text"><strong>DDSP-VST</strong> and MIDI-controlled variants bring the model into real instruments and plugins; the harmonic-plus-noise decoder becomes a reusable component. <span class="pill">Applications</span></div></div>
+    <div class="timeline-item"><div class="timeline-year">2021&rarr;</div><div class="timeline-text"><strong>RAVE</strong> and neural-audio codecs adopt the lesson — strong signal priors and multi-scale spectral objectives — on the road to real-time neural synthesis. <span class="pill">Part 12</span></div></div>
+  </div>
+</section>
+
+<!-- ============================================================ -->
+<section id="next">
+  <h2><span class="num">&rarr;</span>Where to go next</h2>
+  <p>
+    DDSP reached expressive, controllable timbre by keeping the physics and learning the
+    controls. The next part takes the opposite route to the same goal — throwing the DSP away
+    and letting an adversary learn instrument timbre from noise. Part&nbsp;5, just behind us,
+    built voices from formant and glottal models; the contrast frames why DDSP's inductive
+    bias is such a bargain.
+  </p>
+  <div class="xref">
+    <a href="https://brendanjameslynskey.github.io/Neural_Sound_Synthesis/"><span class="k">Series hub</span>All twelve parts &middot; the interactive map</a>
+    <a href="https://brendanjameslynskey.github.io/Neural_Sound_Synthesis_05_Neural_Singing_Voice/"><span class="k">&larr; Part 5</span>Neural Singing Voice &middot; formant synthesis</a>
+    <a href="https://brendanjameslynskey.github.io/Neural_Sound_Synthesis_07_GAN_Instrument_Synthesis/"><span class="k">Part 7 &rarr;</span>GAN Instrument Synthesis</a>
+    <a href="https://github.com/BrendanJamesLynskey/DDSP_Differentiable_DSP"><span class="k">Repo</span>DDSP &middot; Differentiable DSP</a>
+    <a href="https://github.com/BrendanJamesLynskey/DSP_and_Music"><span class="k">Collection</span>DSP &amp; Music</a>
+  </div>
+  <div class="references">
+    <h3>References</h3>
+    <ol>
+      <li>Engel, J., Hantrakul, L., Gu, C., Roberts, A. (2020). <em>DDSP: Differentiable Digital Signal Processing.</em> ICLR. arXiv:2001.04643.</li>
+      <li>Serra, X. &amp; Smith, J.&nbsp;O. (1990). <em>Spectral Modeling Synthesis: A Sound Analysis/Synthesis System Based on a Deterministic plus Stochastic Decomposition.</em> Computer Music Journal 14(4).</li>
+      <li>Kim, J.&nbsp;W., Salamon, J., Li, P., Bello, J.&nbsp;P. (2018). <em>CREPE: A Convolutional Representation for Pitch Estimation.</em> ICASSP.</li>
+      <li>McAulay, R. &amp; Quatieri, T. (1986). <em>Speech Analysis/Synthesis Based on a Sinusoidal Representation.</em> IEEE Trans. ASSP.</li>
+      <li>Wang, X., Takaki, S., Yamagishi, J. (2019). <em>Neural Source-Filter Waveform Models.</em> IEEE/ACM TASLP.</li>
+      <li>Hayes, B., Saitis, C., Fazekas, G. (2021). <em>Neural Waveshaping Synthesis.</em> ISMIR. (A differentiable-DSP relative.)</li>
+    </ol>
+  </div>
+</section>
+
+<footer>
+  <p>
+    Neural Sound Synthesis &middot; Part 6 — Differentiable DSP<br>
+    Part of the <a href="https://github.com/BrendanJamesLynskey/DSP_and_Music" target="_blank" rel="noopener">DSP &amp; Music</a> collection &middot;
+    single-file HTML/CSS/JS &middot; Web Audio API &middot; KaTeX &middot; no dependencies.
+  </p>
+</footer>
+
+<script>
+(function(){
+"use strict";
+// ── utilities ─────────────────────────────────────────────────
+const DPR=window.devicePixelRatio||1;
+function setupCanvas(c,w,h){ c.width=Math.round(w*DPR); c.height=Math.round(h*DPR); c.style.height=h+'px'; const x=c.getContext('2d'); x.setTransform(DPR,0,0,DPR,0,0); return x; }
+function fitWidth(c){ const r=c.parentElement.getBoundingClientRect(); return Math.max(320,Math.floor(r.width)); }
+let audioCtx=null;
+function actx(){ if(!audioCtx) audioCtx=new (window.AudioContext||window.webkitAudioContext)(); if(audioCtx.state==='suspended') audioCtx.resume(); return audioCtx; }
+function play(samples,sr){ const a=actx(); const b=a.createBuffer(1,samples.length,sr); b.getChannelData(0).set(samples); const s=a.createBufferSource(); s.buffer=b; const g=a.createGain(); g.gain.value=0.9; s.connect(g); g.connect(a.destination); s.start(); return s; }
+function fade(buf,n){ const N=buf.length,k=Math.min(n,N>>1); for(let i=0;i<k;i++){ buf[i]*=i/k; buf[N-1-i]*=i/k; } return buf; }
+
+// ── shared DSP: harmonic-plus-noise synth + FFT ───────────────
+const SR=22050;
+function accentCol(){ return getComputedStyle(document.documentElement).getPropertyValue('--accent').trim()||'#5ce89a'; }
+// the DDSP decoder: additive harmonics + one-pole filtered noise
+function synthHN(f0, amps, harmGain, noiseGain, noiseCut, dur){
+  const N=Math.max(1,Math.floor(SR*dur)); const out=new Float32Array(N);
+  let asum=0; for(let i=0;i<amps.length;i++) asum+=Math.max(0,amps[i]); if(asum<=1e-9) asum=1;
+  const K=amps.length;
+  for(let k=0;k<K;k++){
+    const f=f0*(k+1); if(f>=SR/2-60) break;
+    const a=Math.max(0,amps[k])/asum*harmGain; if(a<=1e-6) continue;
+    const w=2*Math.PI*f/SR;
+    for(let n=0;n<N;n++) out[n]+=a*Math.sin(w*n);
+  }
+  if(noiseGain>1e-6){
+    const cut=Math.max(200,Math.min(SR/2-200,noiseCut));
+    const alpha=Math.exp(-2*Math.PI*cut/SR); let z=0;
+    for(let n=0;n<N;n++){ const wn=Math.random()*2-1; z=(1-alpha)*wn+alpha*z; out[n]+=z*noiseGain*1.5; }
+  }
+  let m=0; for(let n=0;n<N;n++){ const a=Math.abs(out[n]); if(a>m) m=a; }
+  if(m>0) for(let n=0;n<N;n++) out[n]/=m*1.02;
+  return fade(out,400);
+}
+// iterative radix-2 FFT, in place (re,im length = power of two)
+function fft(re,im){
+  const n=re.length;
+  for(let i=1,j=0;i<n;i++){ let bit=n>>1; for(;j&bit;bit>>=1) j^=bit; j^=bit; if(i<j){ const tr=re[i];re[i]=re[j];re[j]=tr; const ti=im[i];im[i]=im[j];im[j]=ti; } }
+  for(let len=2;len<=n;len<<=1){ const ang=-2*Math.PI/len, wr=Math.cos(ang), wi=Math.sin(ang);
+    for(let i=0;i<n;i+=len){ let cr=1, ci=0;
+      for(let k=0;k<(len>>1);k++){
+        const ar=re[i+k], ai=im[i+k];
+        const br=re[i+k+(len>>1)], bi=im[i+k+(len>>1)];
+        const vr=br*cr-bi*ci, vi=br*ci+bi*cr;
+        re[i+k]=ar+vr; im[i+k]=ai+vi;
+        re[i+k+(len>>1)]=ar-vr; im[i+k+(len>>1)]=ai-vi;
+        const ncr=cr*wr-ci*wi; ci=cr*wi+ci*wr; cr=ncr;
+      }
+    }
+  }
+}
+function hann(N){ const w=new Float32Array(N); for(let i=0;i<N;i++) w[i]=0.5-0.5*Math.cos(2*Math.PI*i/(N-1)); return w; }
+// average magnitude spectrum over frames
+function stftMag(x, size, hop){
+  const w=hann(size); const half=size>>1;
+  const nF=Math.max(1,Math.floor((x.length-size)/hop)+1);
+  const acc=new Float32Array(half);
+  const re=new Float32Array(size), im=new Float32Array(size);
+  for(let f=0;f<nF;f++){
+    const off=f*hop;
+    for(let n=0;n<size;n++){ re[n]=(x[off+n]||0)*w[n]; im[n]=0; }
+    fft(re,im);
+    for(let k=0;k<half;k++) acc[k]+=Math.hypot(re[k],im[k]);
+  }
+  for(let k=0;k<half;k++) acc[k]/=nF;
+  return acc;
+}
+
+// ── DEMO 1: harmonic-plus-noise resynthesiser (flagship) ──────
+(function harmNoise(){
+  const c=document.getElementById('hnViz'); if(!c) return;
+  const cap=document.getElementById('hnCap'); const H=300;
+  let W=fitWidth(c); let ctx=setupCanvas(c,W,H);
+  const f0El=document.getElementById('hnF0'), f0V=document.getElementById('hnF0V');
+  const mixEl=document.getElementById('hnMix'), mixV=document.getElementById('hnMixV');
+  const briEl=document.getElementById('hnBri'), briV=document.getElementById('hnBriV');
+  const noiEl=document.getElementById('hnNoi'), noiV=document.getElementById('hnNoiV');
+  const K=24;
+  function amps(bri){ const tilt=2.4-2.1*bri; const a=new Float32Array(K); for(let k=0;k<K;k++) a[k]=Math.pow(k+1,-tilt); return a; }
+  function params(){ return { f0:+f0El.value, mix:(+mixEl.value)/100, bri:(+briEl.value)/100, noi:(+noiEl.value)/100 }; }
+  function harmGain(p){ return 1-0.85*p.mix; }
+  function noiseGain(p){ return Math.min(1, p.mix + 0.6*p.noi); }
+  function noiseCut(p){ return 1500 + 5000*p.noi; }
+  function draw(){
+    const p=params();
+    f0V.textContent=p.f0; mixV.textContent=Math.round(p.mix*100); briV.textContent=Math.round(p.bri*100); noiV.textContent=Math.round(p.noi*100);
+    const a=amps(p.bri); let asum=0; for(let i=0;i<a.length;i++) asum+=a[i]; if(asum<=0) asum=1;
+    const hg=harmGain(p), ng=noiseGain(p), cut=noiseCut(p), ac=accentCol();
+    ctx.fillStyle='#12141c'; ctx.fillRect(0,0,W,H);
+    const midX=W*0.46, padT=22, plotH=H-46;
+    ctx.font="10px 'Lucida Console',monospace"; ctx.textAlign='left';
+    // LEFT: waveform (short synth snippet, no random noise for a clean trace)
+    ctx.fillStyle='#8a8d9a'; ctx.fillText('OUTPUT WAVEFORM', 12, 14);
+    const sn=Math.floor(SR*0.03); const wav=new Float32Array(sn);
+    for(let k=0;k<K;k++){ const f=p.f0*(k+1); if(f>=SR/2-60) break; const amp=a[k]/asum*hg; const w=2*Math.PI*f/SR; for(let n=0;n<sn;n++) wav[n]+=amp*Math.sin(w*n); }
+    let wm=0; for(let n=0;n<sn;n++){ const v=Math.abs(wav[n]); if(v>wm) wm=v; } wm=wm||1;
+    const noiseVisual=Math.min(1,ng);
+    ctx.strokeStyle='rgba(255,255,255,0.06)'; ctx.beginPath(); ctx.moveTo(12,padT+plotH/2); ctx.lineTo(midX-18,padT+plotH/2); ctx.stroke();
+    ctx.strokeStyle=ac; ctx.lineWidth=1.4; ctx.beginPath();
+    const lw=midX-30;
+    for(let px=0;px<lw;px++){ const n=Math.floor(px/lw*(sn-1)); const jitter=(Math.random()*2-1)*noiseVisual*0.28; const v=(wav[n]/wm)*(1-noiseVisual*0.5)+jitter; const y=padT+plotH/2-v*plotH*0.42; if(px===0)ctx.moveTo(12+px,y); else ctx.lineTo(12+px,y); }
+    ctx.stroke();
+    // RIGHT: spectrum — harmonic comb + noise floor
+    const rx0=midX+14, rw=W-rx0-14; const fmax=8000;
+    ctx.fillStyle='#8a8d9a'; ctx.fillText('DECODER SPECTRUM  0–8 kHz', rx0, 14);
+    ctx.strokeStyle='rgba(255,255,255,0.06)'; ctx.strokeRect(rx0,padT,rw,plotH);
+    const fx=f=>rx0+Math.min(1,f/fmax)*rw;
+    // noise floor curve (one-pole lowpass magnitude)
+    ctx.fillStyle='rgba(232,90,122,0.16)'; ctx.strokeStyle='rgba(232,90,122,0.7)'; ctx.lineWidth=1.2; ctx.beginPath();
+    ctx.moveTo(rx0,padT+plotH);
+    for(let px=0;px<=rw;px++){ const f=px/rw*fmax; const resp=1/Math.sqrt(1+Math.pow(f/cut,2)); const mag=ng*resp; const y=padT+plotH-mag*plotH*0.9; if(px===0)ctx.lineTo(rx0,y); else ctx.lineTo(rx0+px,y); }
+    ctx.lineTo(rx0+rw,padT+plotH); ctx.closePath(); ctx.fill();
+    ctx.beginPath();
+    for(let px=0;px<=rw;px++){ const f=px/rw*fmax; const resp=1/Math.sqrt(1+Math.pow(f/cut,2)); const mag=ng*resp; const y=padT+plotH-mag*plotH*0.9; if(px===0)ctx.moveTo(rx0,y); else ctx.lineTo(rx0+px,y); }
+    ctx.stroke();
+    // harmonic lines
+    ctx.strokeStyle=ac; ctx.lineWidth=1.6;
+    for(let k=0;k<K;k++){ const f=p.f0*(k+1); if(f>fmax) break; const mag=a[k]/asum*hg; const x=fx(f); const y=padT+plotH-mag*plotH*0.9; ctx.beginPath(); ctx.moveTo(x,padT+plotH); ctx.lineTo(x,y); ctx.stroke(); ctx.fillStyle=ac; ctx.beginPath(); ctx.arc(x,y,1.8,0,7); ctx.fill(); }
+    ctx.fillStyle='#8a8d9a'; ctx.textAlign='right'; ctx.fillText('freq →', rx0+rw-2, padT+plotH+13); ctx.textAlign='left';
+    ctx.fillStyle='#e85a7a'; ctx.fillText('noise floor', rx0+4, padT+plotH+13);
+  }
+  f0El.addEventListener('input',draw); mixEl.addEventListener('input',draw); briEl.addEventListener('input',draw); noiEl.addEventListener('input',draw);
+  document.getElementById('hnPlay').addEventListener('click',()=>{ const p=params(); const a=amps(p.bri); const buf=synthHN(p.f0, a, harmGain(p), noiseGain(p), noiseCut(p), 1.3); play(buf,SR); });
+  window.addEventListener('resize',()=>{ W=fitWidth(c); ctx=setupCanvas(c,W,H); draw(); });
+  draw();
+})();
+
+// ── DEMO 2: multi-scale spectral loss ─────────────────────────
+(function specLoss(){
+  const c=document.getElementById('slViz'); if(!c) return;
+  const cap=document.getElementById('slCap'); const H=330;
+  let W=fitWidth(c); let ctx=setupCanvas(c,W,H);
+  const detEl=document.getElementById('slDet'), detV=document.getElementById('slDetV');
+  const phEl=document.getElementById('slPh'), phV=document.getElementById('slPhV');
+  const SIZES=[256,1024,4096]; const LEN=8192; const F0=220;
+  function tone(f0, phase){ const x=new Float32Array(LEN); for(let k=1;k<=32;k++){ const f=f0*k; if(f>=SR/2) break; const amp=Math.pow(k,-1.2); const w=2*Math.PI*f/SR; for(let n=0;n<LEN;n++) x[n]+=amp*Math.sin(w*n+phase*k); } return x; }
+  const targetSig=tone(F0,0);
+  const targetMags=SIZES.map(sz=>stftMag(targetSig,sz,sz>>2));
+  function draw(){
+    const det=+detEl.value, phDeg=+phEl.value; detV.textContent=det; phV.textContent=phDeg;
+    const f0r=F0*Math.pow(2,det/1200); const ph=phDeg*Math.PI/180;
+    const reconSig=tone(f0r,ph);
+    const reconMags=SIZES.map(sz=>stftMag(reconSig,sz,sz>>2));
+    const perScale=[]; let total=0;
+    for(let i=0;i<SIZES.length;i++){ const T=targetMags[i],R=reconMags[i]; let s=0; for(let k=0;k<T.length;k++) s+=Math.abs(T[k]-R[k]); s/=T.length; perScale.push(s); total+=s; }
+    ctx.fillStyle='#12141c'; ctx.fillRect(0,0,W,H);
+    ctx.font="10px 'Lucida Console',monospace"; ctx.textAlign='left';
+    const padT=20, colGap=14, cols=SIZES.length;
+    const specH=170; const colW=(W-28-(cols-1)*colGap)/cols;
+    const ac=accentCol();
+    for(let i=0;i<cols;i++){
+      const x0=14+i*(colW+colGap);
+      ctx.fillStyle='#8a8d9a'; ctx.fillText('FFT '+SIZES[i], x0, 14);
+      ctx.strokeStyle='rgba(255,255,255,0.06)'; ctx.strokeRect(x0,padT,colW,specH);
+      const T=targetMags[i], R=reconMags[i]; const half=T.length;
+      // display up to ~4 kHz of bins
+      const binMaxF=4000; const maxBin=Math.min(half-1,Math.max(4,Math.floor(binMaxF/(SR/SIZES[i]))));
+      let mx=1e-9; for(let k=0;k<=maxBin;k++){ if(T[k]>mx)mx=T[k]; if(R[k]>mx)mx=R[k]; }
+      const lg=v=>Math.log10(1+v/mx*30)/Math.log10(31);
+      // target (grey)
+      ctx.strokeStyle='rgba(212,214,224,0.35)'; ctx.lineWidth=1.2; ctx.beginPath();
+      for(let k=0;k<=maxBin;k++){ const x=x0+k/maxBin*colW; const y=padT+specH-lg(T[k])*(specH-6); if(k===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);} ctx.stroke();
+      // recon (accent)
+      ctx.strokeStyle=ac; ctx.lineWidth=1.3; ctx.beginPath();
+      for(let k=0;k<=maxBin;k++){ const x=x0+k/maxBin*colW; const y=padT+specH-lg(R[k])*(specH-6); if(k===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);} ctx.stroke();
+      ctx.fillStyle=ac; ctx.fillText('L1 '+perScale[i].toFixed(3), x0, padT+specH+14);
+    }
+    // waveform strip (bottom): target vs recon overlay
+    const wy=padT+specH+26, wh=H-wy-8;
+    ctx.fillStyle='#8a8d9a'; ctx.fillText('WAVEFORM  target vs reconstruction', 14, wy-2);
+    ctx.strokeStyle='rgba(255,255,255,0.05)'; ctx.beginPath(); ctx.moveTo(14,wy+wh/2); ctx.lineTo(W-14,wy+wh/2); ctx.stroke();
+    const ww=W-28; const showN=1400;
+    ctx.strokeStyle='rgba(212,214,224,0.3)'; ctx.lineWidth=1; ctx.beginPath();
+    for(let px=0;px<ww;px++){ const n=Math.floor(px/ww*showN); const y=wy+wh/2-targetSig[n]*wh*0.42; if(px===0)ctx.moveTo(14+px,y);else ctx.lineTo(14+px,y);} ctx.stroke();
+    ctx.strokeStyle=ac; ctx.lineWidth=1; ctx.beginPath();
+    for(let px=0;px<ww;px++){ const n=Math.floor(px/ww*showN); const y=wy+wh/2-reconSig[n]*wh*0.42; if(px===0)ctx.moveTo(14+px,y);else ctx.lineTo(14+px,y);} ctx.stroke();
+    // total loss readout
+    ctx.textAlign='right'; ctx.font="12px 'Lucida Console',monospace";
+    ctx.fillStyle=total>0.02?'#e85a7a':ac; ctx.fillText('Σ multi-scale L1 = '+total.toFixed(3), W-14, 14);
+    ctx.textAlign='left';
+  }
+  detEl.addEventListener('input',draw); phEl.addEventListener('input',draw);
+  document.getElementById('slReset').addEventListener('click',()=>{ detEl.value=0; phEl.value=0; draw(); });
+  window.addEventListener('resize',()=>{ W=fitWidth(c); ctx=setupCanvas(c,W,H); draw(); });
+  draw();
+})();
+
+// ── DEMO 3: timbre-transfer morph ─────────────────────────────
+(function timbre(){
+  const c=document.getElementById('tmViz'); if(!c) return;
+  const cap=document.getElementById('tmCap'); const H=300;
+  let W=fitWidth(c); let ctx=setupCanvas(c,W,H);
+  const morphEl=document.getElementById('tmMorph'), morphV=document.getElementById('tmMorphV');
+  const f0El=document.getElementById('tmF0'), f0V=document.getElementById('tmF0V');
+  const K=20;
+  // learned-style spectral envelopes (harmonic weights)
+  const violin=[1,0.82,0.9,0.62,0.72,0.5,0.55,0.4,0.46,0.32,0.36,0.26,0.29,0.21,0.24,0.17,0.19,0.13,0.15,0.1];
+  const flute =[1,0.36,0.13,0.09,0.05,0.035,0.025,0.018,0.013,0.01,0.008,0.006,0.005,0.004,0.003,0.003,0.002,0.002,0.001,0.001];
+  function blend(m){ const a=new Float32Array(K); for(let k=0;k<K;k++) a[k]=(1-m)*violin[k]+m*flute[k]; return a; }
+  function noiseR(m){ return (1-m)*0.05 + m*0.26; }
+  function draw(){
+    const m=(+morphEl.value)/100, f0=+f0El.value;
+    f0V.textContent=f0; morphV.textContent = m<0.2?'violin' : m>0.8?'flute' : 'violin '+Math.round((1-m)*100)+'% / flute '+Math.round(m*100)+'%';
+    const a=blend(m); let asum=0; for(let i=0;i<a.length;i++) asum+=a[i]; if(asum<=0) asum=1;
+    ctx.fillStyle='#12141c'; ctx.fillRect(0,0,W,H);
+    const padX=24, padT=30, plotH=H-70, plotW=W-2*padX; const ac=accentCol();
+    ctx.font="10px 'Lucida Console',monospace"; ctx.textAlign='left'; ctx.fillStyle='#8a8d9a';
+    ctx.fillText('HARMONIC DISTRIBUTION  (re-decoded at f0 = '+f0+' Hz)', padX, 16);
+    const bw=plotW/K;
+    // draw bars (current blend), normalized to peak
+    let peak=0; for(let k=0;k<K;k++) peak=Math.max(peak,a[k]); if(peak<=0) peak=1;
+    for(let k=0;k<K;k++){
+      const x=padX+k*bw+bw*0.15; const bh=(a[k]/peak)*plotH; const y=padT+plotH-bh;
+      ctx.fillStyle=ac; ctx.globalAlpha=0.85; ctx.fillRect(x,y,bw*0.7,bh); ctx.globalAlpha=1;
+    }
+    // reference dots for the two endpoints
+    ctx.fillStyle='rgba(232,164,74,0.8)';
+    let vpk=violin[0]; for(let k=0;k<K;k++){ const x=padX+k*bw+bw*0.5; const y=padT+plotH-(violin[k]/vpk)*plotH; ctx.beginPath(); ctx.arc(x,y,1.7,0,7); ctx.fill(); }
+    ctx.fillStyle='rgba(139,123,240,0.85)';
+    let fpk=flute[0]; for(let k=0;k<K;k++){ const x=padX+k*bw+bw*0.5; const y=padT+plotH-(flute[k]/fpk)*plotH; ctx.beginPath(); ctx.arc(x,y,1.7,0,7); ctx.fill(); }
+    // axis + legend
+    ctx.strokeStyle='rgba(255,255,255,0.08)'; ctx.beginPath(); ctx.moveTo(padX,padT+plotH); ctx.lineTo(padX+plotW,padT+plotH); ctx.stroke();
+    ctx.fillStyle='#8a8d9a'; ctx.fillText('harmonic index 1 → '+K, padX, padT+plotH+16);
+    ctx.textAlign='right';
+    ctx.fillStyle='rgba(232,164,74,0.9)'; ctx.fillText('● violin', W-140, padT+plotH+16);
+    ctx.fillStyle='rgba(139,123,240,0.95)'; ctx.fillText('● flute', W-70, padT+plotH+16);
+    ctx.textAlign='right'; ctx.fillStyle=ac; ctx.fillText('noise ratio '+noiseR(m).toFixed(2), W-24, 16); ctx.textAlign='left';
+  }
+  morphEl.addEventListener('input',draw); f0El.addEventListener('input',draw);
+  document.getElementById('tmPlay').addEventListener('click',()=>{ const m=(+morphEl.value)/100, f0=+f0El.value; const a=blend(m); const nr=noiseR(m); const buf=synthHN(f0, a, 1-0.5*nr, nr*1.1, 5000, 1.4); play(buf,SR); });
+  window.addEventListener('resize',()=>{ W=fitWidth(c); ctx=setupCanvas(c,W,H); draw(); });
+  draw();
+})();
+
+// ── hero animation: waveform morphing into spectrogram bars ───
+(function hero(){
+  const c=document.getElementById('heroCanvas'); if(!c) return;
+  const W=()=>Math.max(320,document.documentElement.clientWidth);
+  const H=()=>Math.max(400,Math.min(window.innerHeight,900));
+  let ctx=setupCanvas(c,W(),H());
+  const N=200; let ph=0; let last=performance.now();
+  function frame(now){
+    const w=W(),h=H(); if(c.width!==Math.round(w*DPR)||c.height!==Math.round(h*DPR)) ctx=setupCanvas(c,w,h);
+    const dt=Math.min(0.05,(now-last)/1000); last=now; ph+=dt*0.6;
+    ctx.fillStyle='rgba(10,11,15,0.22)'; ctx.fillRect(0,0,w,h);
+    const morph=0.5+0.5*Math.sin(ph*0.5); // 0 = waveform, 1 = bars
+    ctx.strokeStyle='rgba(74,199,232,0.75)'; ctx.lineWidth=1.6;
+    for(let i=0;i<N;i++){
+      const x=i/(N-1)*w;
+      const tt=i*0.12+ph*3;
+      const wav=Math.sin(tt)+0.5*Math.sin(tt*2.01)+0.3*Math.sin(tt*3.03);
+      const env=0.4+0.6*Math.abs(Math.sin(i*0.05+ph));
+      const barTop=h*0.5 - env*h*0.30*(0.5+0.5*Math.sin(i*0.7+ph*2));
+      const wy=h*0.5 - wav*h*0.09;
+      if(morph<0.5){ // waveform line
+        if(i===0){ctx.beginPath(); ctx.moveTo(x,wy);} else ctx.lineTo(x,wy);
+      }
+    }
+    if(morph<0.5) ctx.stroke();
+    if(morph>=0.5){ // spectrogram-ish bars
+      for(let i=0;i<N;i++){ const x=i/(N-1)*w; const env=Math.abs(Math.sin(i*0.09+ph*1.3))*Math.abs(Math.sin(i*0.3+ph)); const hh=env*h*0.34*(morph); ctx.fillStyle=`rgba(${60+env*120|0},${120+env*100|0},${200},${0.15+env*0.5})`; ctx.fillRect(x-1, h*0.5-hh, 3, hh*2); }
+    }
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+  window.addEventListener('resize',()=>{ ctx=setupCanvas(c,W(),H()); });
+})();
+
+// ── scroll-spy ────────────────────────────────────────────────
+(function toc(){
+  const links=document.querySelectorAll('nav#toc a');
+  const secs=Array.from(links).map(a=>document.querySelector(a.getAttribute('href'))).filter(Boolean);
+  function onScroll(){ const y=window.scrollY+120; let k=0; for(let i=0;i<secs.length;i++){ if(secs[i].offsetTop<=y) k=i; } links.forEach(a=>a.classList.remove('active')); if(links[k]) links[k].classList.add('active'); }
+  window.addEventListener('scroll',onScroll,{passive:true}); onScroll();
+})();
+})();
+</script>
+</body>
+</html>
